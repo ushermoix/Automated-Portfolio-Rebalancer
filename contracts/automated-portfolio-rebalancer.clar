@@ -8,10 +8,12 @@
 (define-constant err-token-not-supported (err u106))
 (define-constant err-rebalance-not-needed (err u107))
 (define-constant err-unauthorized (err u108))
+(define-constant err-snapshot-not-found (err u109))
 
 (define-data-var next-portfolio-id uint u1)
 (define-data-var rebalance-threshold uint u500)
 (define-data-var platform-fee uint u100)
+(define-data-var next-snapshot-id uint u1)
 
 (define-map portfolios
     uint
@@ -52,6 +54,28 @@
     {
         price: uint,
         last-updated: uint
+    }
+)
+
+(define-map performance-snapshots
+    uint
+    {
+        portfolio-id: uint,
+        snapshot-block: uint,
+        portfolio-value: uint,
+        total-deposits: uint,
+        total-withdrawals: uint
+    }
+)
+
+(define-map portfolio-performance
+    uint
+    {
+        initial-value: uint,
+        current-value: uint,
+        total-deposits: uint,
+        total-withdrawals: uint,
+        last-snapshot-id: uint
     }
 )
 
@@ -341,12 +365,109 @@
         (match (map-get? portfolios portfolio-id)
             portfolio
             (begin
-                (map-set portfolios portfolio-id 
+                (map-set portfolios portfolio-id
                     (merge portfolio { active: (not (get active portfolio)) }))
                 (ok true)
             )
             err-portfolio-not-found
         )
+    )
+)
+
+(define-public (initialize-performance-tracking (portfolio-id uint))
+    (begin
+        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (asserts! (is-none (map-get? portfolio-performance portfolio-id)) err-not-found)
+        (let (
+            (portfolio (unwrap! (map-get? portfolios portfolio-id) err-portfolio-not-found))
+            (current-value (get total-value portfolio))
+        )
+        (map-set portfolio-performance portfolio-id {
+            initial-value: current-value,
+            current-value: current-value,
+            total-deposits: u0,
+            total-withdrawals: u0,
+            last-snapshot-id: u0
+        })
+        (ok true)
+        )
+    )
+)
+
+(define-public (record-performance-snapshot (portfolio-id uint))
+    (begin
+        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (let (
+            (portfolio (unwrap! (map-get? portfolios portfolio-id) err-portfolio-not-found))
+            (perf (unwrap! (map-get? portfolio-performance portfolio-id) err-snapshot-not-found))
+            (snapshot-id (var-get next-snapshot-id))
+            (current-value (get total-value portfolio))
+        )
+        (map-set performance-snapshots snapshot-id {
+            portfolio-id: portfolio-id,
+            snapshot-block: stacks-block-height,
+            portfolio-value: current-value,
+            total-deposits: (get total-deposits perf),
+            total-withdrawals: (get total-withdrawals perf)
+        })
+        (map-set portfolio-performance portfolio-id (merge perf {
+            current-value: current-value,
+            last-snapshot-id: snapshot-id
+        }))
+        (var-set next-snapshot-id (+ snapshot-id u1))
+        (ok snapshot-id)
+        )
+    )
+)
+
+(define-public (update-performance-deposits (portfolio-id uint) (amount uint))
+    (begin
+        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (match (map-get? portfolio-performance portfolio-id)
+            perf
+            (let (
+                (new-deposits (+ (get total-deposits perf) amount))
+            )
+            (map-set portfolio-performance portfolio-id (merge perf {
+                total-deposits: new-deposits
+            }))
+            (ok true)
+            )
+            (ok true)
+        )
+    )
+)
+
+(define-public (update-performance-withdrawals (portfolio-id uint) (amount uint))
+    (begin
+        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (match (map-get? portfolio-performance portfolio-id)
+            perf
+            (let (
+                (new-withdrawals (+ (get total-withdrawals perf) amount))
+            )
+            (map-set portfolio-performance portfolio-id (merge perf {
+                total-withdrawals: new-withdrawals
+            }))
+            (ok true)
+            )
+            (ok true)
+        )
+    )
+)
+
+(define-private (calculate-roi (initial uint) (current uint) (deposits uint) (withdrawals uint))
+    (let (
+        (net-deposits (- deposits withdrawals))
+        (gain (if (>= current (+ initial net-deposits))
+            (- current (+ initial net-deposits))
+            u0
+        ))
+    )
+    (if (is-eq (+ initial net-deposits) u0)
+        u0
+        (/ (* gain u10000) (+ initial net-deposits))
+    )
     )
 )
 
@@ -383,10 +504,51 @@
 )
 
 (define-private (check-token-rebalance-needed (token (string-ascii 12)) (context { needed: bool, portfolio-id: uint }))
-    { 
-        needed: (or (get needed context) (needs-rebalancing (get portfolio-id context) token)), 
-        portfolio-id: (get portfolio-id context) 
+    {
+        needed: (or (get needed context) (needs-rebalancing (get portfolio-id context) token)),
+        portfolio-id: (get portfolio-id context)
     }
+)
+
+(define-read-only (get-portfolio-performance (portfolio-id uint))
+    (map-get? portfolio-performance portfolio-id)
+)
+
+(define-read-only (get-performance-snapshot (snapshot-id uint))
+    (map-get? performance-snapshots snapshot-id)
+)
+
+(define-read-only (calculate-portfolio-roi (portfolio-id uint))
+    (match (map-get? portfolio-performance portfolio-id)
+        perf
+        (ok (calculate-roi
+            (get initial-value perf)
+            (get current-value perf)
+            (get total-deposits perf)
+            (get total-withdrawals perf)
+        ))
+        err-snapshot-not-found
+    )
+)
+
+(define-read-only (get-portfolio-gain-loss (portfolio-id uint))
+    (match (map-get? portfolio-performance portfolio-id)
+        perf
+        (let (
+            (net-deposits (- (get total-deposits perf) (get total-withdrawals perf)))
+            (invested-total (+ (get initial-value perf) net-deposits))
+            (current (get current-value perf))
+        )
+        (ok {
+            gain-loss: (if (>= current invested-total)
+                (- current invested-total)
+                (- invested-total current)
+            ),
+            is-positive: (>= current invested-total)
+        })
+        )
+        err-snapshot-not-found
+    )
 )
 
 (map-set supported-tokens "STX" { contract-address: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM, decimals: u6, active: true })
