@@ -508,7 +508,7 @@
         needed: (or (get needed context) (needs-rebalancing (get portfolio-id context) token)),
         portfolio-id: (get portfolio-id context)
     }
-)
+) 
 
 (define-read-only (get-portfolio-performance (portfolio-id uint))
     (map-get? portfolio-performance portfolio-id)
@@ -550,8 +550,3 @@
         err-snapshot-not-found
     )
 )
-
-(map-set supported-tokens "STX" { contract-address: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM, decimals: u6, active: true })
-(map-set supported-tokens "BTC" { contract-address: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM, decimals: u8, active: true })
-(map-set supported-tokens "ETH" { contract-address: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM, decimals: u18, active: true })
-(map-set supported-tokens "USDC" { contract-address: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM, decimals: u6, active: true })
