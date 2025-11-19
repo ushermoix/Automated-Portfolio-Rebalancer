@@ -57,6 +57,11 @@
     }
 )
 
+(define-map price-updaters
+    principal
+    bool
+)
+
 (define-map performance-snapshots
     uint
     {
@@ -159,7 +164,7 @@
 
 (define-public (update-token-price (token (string-ascii 12)) (price uint))
     (begin
-        (asserts! (is-contract-owner) err-owner-only)
+        (asserts! (or (is-contract-owner) (is-some (map-get? price-updaters tx-sender))) err-owner-only)
         (map-set token-prices token {
             price: price,
             last-updated: stacks-block-height
@@ -183,6 +188,22 @@
     (map-set user-portfolios tx-sender (unwrap! (as-max-len? (append user-portfolio-list portfolio-id) u10) err-not-found))
     (var-set next-portfolio-id (+ portfolio-id u1))
     (ok portfolio-id)
+    )
+)
+
+(define-public (grant-price-updater (who principal))
+    (begin
+        (asserts! (is-contract-owner) err-owner-only)
+        (map-set price-updaters who true)
+        (ok true)
+    )
+)
+
+(define-public (revoke-price-updater (who principal))
+    (begin
+        (asserts! (is-contract-owner) err-owner-only)
+        (map-delete price-updaters who)
+        (ok true)
     )
 )
 
@@ -508,7 +529,7 @@
         needed: (or (get needed context) (needs-rebalancing (get portfolio-id context) token)),
         portfolio-id: (get portfolio-id context)
     }
-)
+) 
 
 (define-read-only (get-portfolio-performance (portfolio-id uint))
     (map-get? portfolio-performance portfolio-id)
@@ -550,8 +571,3 @@
         err-snapshot-not-found
     )
 )
-
-(map-set supported-tokens "STX" { contract-address: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM, decimals: u6, active: true })
-(map-set supported-tokens "BTC" { contract-address: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM, decimals: u8, active: true })
-(map-set supported-tokens "ETH" { contract-address: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM, decimals: u18, active: true })
-(map-set supported-tokens "USDC" { contract-address: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM, decimals: u6, active: true })
