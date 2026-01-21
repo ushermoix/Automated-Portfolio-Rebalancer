@@ -9,11 +9,13 @@
 (define-constant err-rebalance-not-needed (err u107))
 (define-constant err-unauthorized (err u108))
 (define-constant err-snapshot-not-found (err u109))
+(define-constant err-contract-paused (err u110))
 
 (define-data-var next-portfolio-id uint u1)
 (define-data-var rebalance-threshold uint u500)
 (define-data-var platform-fee uint u100)
 (define-data-var next-snapshot-id uint u1)
+(define-data-var contract-paused bool false)
 
 (define-map portfolios
     uint
@@ -150,6 +152,26 @@
     )
 )
 
+(define-public (pause-contract)
+    (begin
+        (asserts! (is-contract-owner) err-owner-only)
+        (var-set contract-paused true)
+        (ok true)
+    )
+)
+
+(define-public (resume-contract)
+    (begin
+        (asserts! (is-contract-owner) err-owner-only)
+        (var-set contract-paused false)
+        (ok true)
+    )
+)
+
+(define-read-only (is-paused)
+    (var-get contract-paused)
+)
+
 (define-public (add-supported-token (token (string-ascii 12)) (contract-addr principal) (decimals uint))
     (begin
         (asserts! (is-contract-owner) err-owner-only)
@@ -174,20 +196,23 @@
 )
 
 (define-public (create-portfolio (name (string-ascii 64)))
-    (let (
-        (portfolio-id (var-get next-portfolio-id))
-        (user-portfolio-list (default-to (list) (map-get? user-portfolios tx-sender)))
-    )
-    (map-set portfolios portfolio-id {
-        owner: tx-sender,
-        name: name,
-        total-value: u0,
-        last-rebalance: stacks-block-height,
-        active: true
-    })
-    (map-set user-portfolios tx-sender (unwrap! (as-max-len? (append user-portfolio-list portfolio-id) u10) err-not-found))
-    (var-set next-portfolio-id (+ portfolio-id u1))
-    (ok portfolio-id)
+    (begin
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (let (
+            (portfolio-id (var-get next-portfolio-id))
+            (user-portfolio-list (default-to (list) (map-get? user-portfolios tx-sender)))
+        )
+        (map-set portfolios portfolio-id {
+            owner: tx-sender,
+            name: name,
+            total-value: u0,
+            last-rebalance: stacks-block-height,
+            active: true
+        })
+        (map-set user-portfolios tx-sender (unwrap! (as-max-len? (append user-portfolio-list portfolio-id) u10) err-not-found))
+        (var-set next-portfolio-id (+ portfolio-id u1))
+        (ok portfolio-id)
+        )
     )
 )
 
@@ -264,6 +289,7 @@
 
 (define-public (withdraw-token (portfolio-id uint) (token (string-ascii 12)) (amount uint))
     (begin
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
         (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
         (asserts! (> amount u0) err-invalid-amount)
         
@@ -382,6 +408,7 @@
 
 (define-public (toggle-portfolio-status (portfolio-id uint))
     (begin
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
         (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
         (match (map-get? portfolios portfolio-id)
             portfolio
@@ -397,6 +424,7 @@
 
 (define-public (initialize-performance-tracking (portfolio-id uint))
     (begin
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
         (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
         (asserts! (is-none (map-get? portfolio-performance portfolio-id)) err-not-found)
         (let (
@@ -461,6 +489,7 @@
 
 (define-public (update-performance-withdrawals (portfolio-id uint) (amount uint))
     (begin
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
         (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
         (match (map-get? portfolio-performance portfolio-id)
             perf
