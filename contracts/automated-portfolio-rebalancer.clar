@@ -10,6 +10,7 @@
 (define-constant err-unauthorized (err u108))
 (define-constant err-snapshot-not-found (err u109))
 (define-constant err-contract-paused (err u110))
+(define-constant err-invalid-name (err u111))
 
 (define-data-var next-portfolio-id uint u1)
 (define-data-var rebalance-threshold uint u500)
@@ -198,6 +199,7 @@
 (define-public (create-portfolio (name (string-ascii 64)))
     (begin
         (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (asserts! (> (len name) u0) err-invalid-name)
         (let (
             (portfolio-id (var-get next-portfolio-id))
             (user-portfolio-list (default-to (list) (map-get? user-portfolios tx-sender)))
@@ -415,6 +417,23 @@
             (begin
                 (map-set portfolios portfolio-id
                     (merge portfolio { active: (not (get active portfolio)) }))
+                (ok true)
+            )
+            err-portfolio-not-found
+        )
+    )
+)
+
+(define-public (rename-portfolio (portfolio-id uint) (new-name (string-ascii 64)))
+    (begin
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (asserts! (> (len new-name) u0) err-invalid-name)
+        (match (map-get? portfolios portfolio-id)
+            portfolio
+            (begin
+                (map-set portfolios portfolio-id
+                    (merge portfolio { name: new-name }))
                 (ok true)
             )
             err-portfolio-not-found
