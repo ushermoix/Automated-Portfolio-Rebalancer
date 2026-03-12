@@ -87,6 +87,11 @@
     }
 )
 
+(define-map portfolio-managers
+    uint
+    principal
+)
+
 (define-private (is-contract-owner)
     (is-eq tx-sender contract-owner)
 )
@@ -94,6 +99,20 @@
 (define-private (is-portfolio-owner (portfolio-id uint))
     (match (map-get? portfolios portfolio-id)
         portfolio (is-eq tx-sender (get owner portfolio))
+        false
+    )
+)
+
+(define-private (is-portfolio-operator (portfolio-id uint))
+    (match (map-get? portfolios portfolio-id)
+        portfolio
+        (or
+            (is-eq tx-sender (get owner portfolio))
+            (match (map-get? portfolio-managers portfolio-id)
+                manager (is-eq tx-sender manager)
+                false
+            )
+        )
         false
     )
 )
@@ -236,7 +255,7 @@
 
 (define-public (set-target-allocation (portfolio-id uint) (token (string-ascii 12)) (target-percentage uint))
     (begin
-        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (asserts! (is-portfolio-operator portfolio-id) err-unauthorized)
         (asserts! (<= target-percentage u10000) err-invalid-percentage)
         (asserts! (is-some (map-get? supported-tokens token)) err-token-not-supported)
         
@@ -259,7 +278,7 @@
 
 (define-public (deposit-token (portfolio-id uint) (token (string-ascii 12)) (amount uint))
     (begin
-        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (asserts! (is-portfolio-operator portfolio-id) err-unauthorized)
         (asserts! (> amount u0) err-invalid-amount)
         (asserts! (is-some (map-get? supported-tokens token)) err-token-not-supported)
         
@@ -292,7 +311,7 @@
 (define-public (withdraw-token (portfolio-id uint) (token (string-ascii 12)) (amount uint))
     (begin
         (asserts! (not (var-get contract-paused)) err-contract-paused)
-        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (asserts! (is-portfolio-operator portfolio-id) err-unauthorized)
         (asserts! (> amount u0) err-invalid-amount)
         
         (match (map-get? portfolio-holdings { portfolio-id: portfolio-id, token: token })
@@ -322,7 +341,7 @@
         (token-list (list "STX" "BTC" "ETH" "USDC"))
     )
     (begin
-        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (asserts! (is-portfolio-operator portfolio-id) err-unauthorized)
         (unwrap! (update-portfolio-value portfolio-id) err-not-found)
         (unwrap! (fold execute-rebalance-for-token token-list (ok portfolio-id)) err-not-found)
         (map-set portfolios portfolio-id (merge portfolio { last-rebalance: stacks-block-height }))
@@ -411,7 +430,7 @@
 (define-public (toggle-portfolio-status (portfolio-id uint))
     (begin
         (asserts! (not (var-get contract-paused)) err-contract-paused)
-        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (asserts! (is-portfolio-operator portfolio-id) err-unauthorized)
         (match (map-get? portfolios portfolio-id)
             portfolio
             (begin
@@ -427,7 +446,7 @@
 (define-public (rename-portfolio (portfolio-id uint) (new-name (string-ascii 64)))
     (begin
         (asserts! (not (var-get contract-paused)) err-contract-paused)
-        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (asserts! (is-portfolio-operator portfolio-id) err-unauthorized)
         (asserts! (> (len new-name) u0) err-invalid-name)
         (match (map-get? portfolios portfolio-id)
             portfolio
@@ -441,10 +460,30 @@
     )
 )
 
+(define-public (set-portfolio-manager (portfolio-id uint) (manager principal))
+    (begin
+        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (map-set portfolio-managers portfolio-id manager)
+        (ok true)
+    )
+)
+
+(define-public (clear-portfolio-manager (portfolio-id uint))
+    (begin
+        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (map-delete portfolio-managers portfolio-id)
+        (ok true)
+    )
+)
+
+(define-read-only (get-portfolio-manager (portfolio-id uint))
+    (map-get? portfolio-managers portfolio-id)
+)
+
 (define-public (initialize-performance-tracking (portfolio-id uint))
     (begin
         (asserts! (not (var-get contract-paused)) err-contract-paused)
-        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (asserts! (is-portfolio-operator portfolio-id) err-unauthorized)
         (asserts! (is-none (map-get? portfolio-performance portfolio-id)) err-not-found)
         (let (
             (portfolio (unwrap! (map-get? portfolios portfolio-id) err-portfolio-not-found))
@@ -464,7 +503,7 @@
 
 (define-public (record-performance-snapshot (portfolio-id uint))
     (begin
-        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (asserts! (is-portfolio-operator portfolio-id) err-unauthorized)
         (let (
             (portfolio (unwrap! (map-get? portfolios portfolio-id) err-portfolio-not-found))
             (perf (unwrap! (map-get? portfolio-performance portfolio-id) err-snapshot-not-found))
@@ -490,7 +529,7 @@
 
 (define-public (update-performance-deposits (portfolio-id uint) (amount uint))
     (begin
-        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (asserts! (is-portfolio-operator portfolio-id) err-unauthorized)
         (match (map-get? portfolio-performance portfolio-id)
             perf
             (let (
@@ -509,7 +548,7 @@
 (define-public (update-performance-withdrawals (portfolio-id uint) (amount uint))
     (begin
         (asserts! (not (var-get contract-paused)) err-contract-paused)
-        (asserts! (is-portfolio-owner portfolio-id) err-unauthorized)
+        (asserts! (is-portfolio-operator portfolio-id) err-unauthorized)
         (match (map-get? portfolio-performance portfolio-id)
             perf
             (let (
